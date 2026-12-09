@@ -509,7 +509,7 @@
     }
 
     const RAD2DEG = 180 / Math.PI;
-    const WEAPON_EXTRA_TOLERANCE_DEG = { ar: 1.5, smg: 1.0, shotgun: 8.0, pistol: 1.5 };
+    const WEAPON_EXTRA_TOLERANCE_DEG = { ar: 1.5, smg: 1.0, shotgun: 8.0, pistol: 1.5, m200: 1.0, rpk: 1.5, acr: 1.2, vector: 1.2, scar: 1.5, mk14: 1.0 };
 
     function wrapDeg(delta) {
       let d = (delta + 180) % 360;

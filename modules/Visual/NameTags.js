@@ -287,7 +287,7 @@
           if (w === 'pistol' || w.includes('strix')) {
             overlayCtx.fillRect(0, 2, 11, 3);
             overlayCtx.fillRect(1, 5, 3, 5);
-          } else if (w === 'smg' || w.includes('vesper')) {
+          } else if (w === 'smg' || w === 'vector' || w.includes('vesper') || w.includes('vector')) {
             overlayCtx.fillRect(0, 2, 13, 3.5);
             overlayCtx.fillRect(2, 5.5, 2.5, 4);
             overlayCtx.fillRect(7, 5.5, 2, 4.5);
@@ -295,8 +295,12 @@
             overlayCtx.fillRect(0, 2.5, 16, 2.5);
             overlayCtx.fillRect(4, 5, 6, 2);
             overlayCtx.fillRect(0, 4.5, 3.5, 3.5);
+          } else if (w === 'm200' || w === 'mk14' || w.includes('m200') || w.includes('mk14')) {
+            overlayCtx.fillRect(0, 2.5, 18, 2.5);
+            overlayCtx.fillRect(5, 0.5, 6, 1.5);
+            overlayCtx.fillRect(3, 5, 2.5, 4);
           } else {
-            // ar / kr7
+            // ar / rpk / acr / scar
             overlayCtx.fillRect(0, 2.5, 16, 3);
             overlayCtx.fillRect(2, 5.5, 2.5, 4);
             overlayCtx.fillRect(7, 5.5, 2.5, 4.5);

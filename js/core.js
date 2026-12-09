@@ -195,6 +195,7 @@ const S={
   tooltip:'', tipAlpha:1, clickAnim:1, bindBool:null, binding:null,
   hintKilled:false,
   hudEditor:false,
+  riseTheme:-1,
   isMobile:(typeof navigator!=='undefined'&&(navigator.maxTouchPoints>0&&typeof matchMedia==='function'&&matchMedia('(pointer: coarse)').matches))||/Android|iPhone|iPad|iPod|Mobile/i.test(typeof navigator!=='undefined'?navigator.userAgent:''),
   isTouch:false,
   touchTap:false,

@@ -65,6 +65,10 @@
       unignoreOnShotSetting.vis = Boolean(ignoreSpawn);
     }
 
+    const ads = Boolean(setting(module, 'ADS', false));
+    const silentAds = Boolean(setting(module, 'Silent ADS', false));
+    const sniperAutoStop = Boolean(setting(module, 'Sniper Auto Stop', true));
+
     const config = {
       channel: CHANNEL,
       type: 'config',
@@ -81,9 +85,9 @@
       ignoreSpawn,
       ignoreSpawnTime,
       unignoreOnShot,
-      ads: Boolean(setting(module, 'ADS', false)),
-      silentAds: Boolean(setting(module, 'Silent ADS', false)),
-      sniperAutoStop: Boolean(setting(module, 'Sniper Auto Stop', true))
+      ads,
+      silentAds,
+      sniperAutoStop
     };
     const key = JSON.stringify(config);
 

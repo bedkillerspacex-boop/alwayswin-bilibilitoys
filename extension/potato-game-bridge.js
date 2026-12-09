@@ -876,9 +876,64 @@
     return makeVector(pos.x, pos.y + eyeH, pos.z);
   }
 
+  function headBox(actor) {
+    const entity = actor?._entity;
+    if (!entity) return null;
+
+    const box = entityBox(entity);
+    const position = entityPosition(entity);
+    const height = Math.max(0.2, Number(entity?.h) || 1.8);
+
+    let minX;
+    let minY;
+    let minZ;
+    let maxX;
+    let maxY;
+    let maxZ;
+
+    if (box) {
+      [minX, minY, minZ, maxX, maxY, maxZ] = box;
+    } else {
+      const half = 0.3;
+      minX = position.x - half;
+      minZ = position.z - half;
+      maxX = position.x + half;
+      maxZ = position.z + half;
+      minY = position.y;
+      maxY = position.y + height;
+    }
+
+    const width = maxX - minX;
+    const depth = maxZ - minZ;
+    const halfWidth = Math.min(0.25, width * 0.5);
+    const halfDepth = Math.min(0.25, depth * 0.5);
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const headMinY = Math.max(minY, maxY - 0.4);
+
+    return [
+      cx - halfWidth,
+      headMinY,
+      cz - halfDepth,
+      cx + halfWidth,
+      maxY,
+      cz + halfDepth
+    ];
+  }
+
   function headPoint(actor, out = makeVector()) {
     const entity = actor?._entity;
     if (!entity) return out.set(0, 0, 0);
+
+    const head = headBox(actor);
+    if (head) {
+      return out.set(
+        (head[0] + head[3]) * 0.5,
+        (head[1] + head[4]) * 0.5,
+        (head[2] + head[5]) * 0.5
+      );
+    }
+
     const aim = entityAimPoint(entity);
     return out.set(aim.x, aim.y, aim.z);
   }
@@ -976,6 +1031,7 @@
     isEnemy,
     getEye,
     headPoint,
+    headBox,
     worldLineClear,
     provide,
     getFeature,

@@ -160,11 +160,19 @@
 
     if (setting(module, 'Show Weapon', true) && showTarget.weapon) {
       const wKey = String(showTarget.weapon).toLowerCase();
-      const wLabel = wKey === 'ar' ? 'KR7'
-        : wKey === 'smg' ? 'VESPER9'
-          : wKey === 'shotgun' ? 'M12'
-            : wKey === 'pistol' ? 'STRIX9'
-              : wKey.toUpperCase();
+      const WEAPON_LABELS = {
+        ar: 'KR7',
+        smg: 'VESPER9',
+        shotgun: 'M12',
+        pistol: 'STRIX9',
+        m200: 'M200',
+        rpk: 'RPK',
+        acr: 'ACR 6.8',
+        vector: 'VECTOR .45',
+        scar: 'SCAR-H',
+        mk14: 'MK14 EBR'
+      };
+      const wLabel = WEAPON_LABELS[wKey] || wKey.toUpperCase();
       metaParts.push(wLabel);
     }
 

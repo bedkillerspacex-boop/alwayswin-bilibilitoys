@@ -73,6 +73,8 @@
 
     if (potato) {
       config.attackThroughWalls = Boolean(setting(module, 'Attack through walls', true));
+      config.randomAimPoint = Boolean(setting(module, 'Random aim point', false));
+      config.moveFix = Boolean(setting(module, 'Move Fix', false));
     } else {
       config.wallCheck = Boolean(setting(module, 'Wall Check', true));
       config.ads = Boolean(setting(module, 'ADS', false));
@@ -122,12 +124,26 @@
       auraMode.vals = ['Single', 'Multi', 'Switch'];
     }
 
-    settings.push({
-      t: 'b',
-      n: 'Attack through walls',
-      d: 'Whether or not to attack through walls',
-      v: 1
-    });
+    settings.push(
+      {
+        t: 'b',
+        n: 'Attack through walls',
+        d: 'Whether or not to attack through walls',
+        v: 1
+      },
+      {
+        t: 'b',
+        n: 'Random aim point',
+        d: 'Aims at a random point inside the head AABB each shot.',
+        v: 0
+      },
+      {
+        t: 'b',
+        n: 'Move Fix',
+        d: 'Keeps your movement direction while aura rotates, like Rise movement correction.',
+        v: 0
+      }
+    );
   } else {
     settings.push(
       {
@@ -819,11 +835,15 @@
     let config = {
       mode: 'Switch',
       range: 20,
-      attackThroughWalls: true
+      attackThroughWalls: true,
+      randomAimPoint: false,
+      moveFix: false
     };
     let target = null;
     let singleTarget = null;
     let aimScratch = null;
+    let randomAimEpoch = 0;
+    const randomAimCache = new WeakMap();
     let renderAim = null;
     let aimPoint = null;
     let aimYaw = null;
@@ -832,6 +852,9 @@
     let multiVolley = false;
     let originalGetBlock = null;
     let propsPlayer = null;
+    let actualPlayerYaw = 0;
+    let moveFixState = null;
+    let clientMoveFixState = null;
     let fireHooksInstalled = false;
     let auraMouseForced = false;
     let auraMouseSaved = false;
@@ -863,6 +886,47 @@
       };
     }
 
+    function randomHeadAim(actor) {
+      if (!config.randomAimPoint || !actor) {
+        return null;
+      }
+
+      const key = actor._entity || actor;
+      const cached = randomAimCache.get(key);
+      const box = typeof bridge.headBox === 'function' ? bridge.headBox(actor) : null;
+
+      if (!box || box.length < 6 || !box.every((value) => Number.isFinite(Number(value)))) {
+        return null;
+      }
+
+      let placement = cached && cached.epoch === randomAimEpoch ? cached : null;
+
+      if (!placement) {
+        const random = () => (Math.random() + Math.random()) * 0.5;
+        placement = {
+          epoch: randomAimEpoch,
+          u: random(),
+          v: random(),
+          w: random()
+        };
+        randomAimCache.set(key, placement);
+      }
+
+      const inset = 0.04;
+      const minX = Number(box[0]) + inset;
+      const minY = Number(box[1]) + inset;
+      const minZ = Number(box[2]) + inset;
+      const maxX = Number(box[3]) - inset;
+      const maxY = Number(box[4]) - inset;
+      const maxZ = Number(box[5]) - inset;
+
+      return {
+        x: minX + placement.u * Math.max(0, maxX - minX),
+        y: minY + placement.v * Math.max(0, maxY - minY),
+        z: minZ + placement.w * Math.max(0, maxZ - minZ)
+      };
+    }
+
     function validTarget(context, actor, eye) {
       if (!actor || actor.alive === false || !bridge.isEnemy(actor, context.player)) {
         return null;
@@ -870,6 +934,11 @@
 
       const point = aimScratch || (aimScratch = context.player.pos.clone());
       bridge.headPoint(actor, point);
+
+      const randomHead = randomHeadAim(actor);
+      if (randomHead) {
+        point.set(randomHead.x, randomHead.y, randomHead.z);
+      }
 
       let aimX = point.x;
       let aimY = point.y;
@@ -947,6 +1016,170 @@
       }
     }
 
+    function movementYaw(yaw, forward, strafe) {
+      let angle = (Number(yaw) || 0) * 180 / Math.PI;
+
+      if (forward < 0) {
+        angle += 180;
+      }
+
+      let factor = 1;
+
+      if (forward < 0) {
+        factor = -0.5;
+      } else if (forward > 0) {
+        factor = 0.5;
+      }
+
+      if (strafe > 0) {
+        angle -= 90 * factor;
+      }
+
+      if (strafe < 0) {
+        angle += 90 * factor;
+      }
+
+      return angle;
+    }
+
+    function angleDistance(a, b) {
+      let difference = (a - b) % 360;
+
+      if (difference > 180) {
+        difference -= 360;
+      }
+
+      if (difference < -180) {
+        difference += 360;
+      }
+
+      return Math.abs(difference);
+    }
+
+    function applyMoveFix(input, fromYaw, toYaw) {
+      const forward = Number(input?.fwd) || 0;
+      const strafe = Number(input?.strafe) || 0;
+
+      if (!forward && !strafe) {
+        return input;
+      }
+
+      const wanted = movementYaw(fromYaw, forward, strafe);
+      let best = Infinity;
+      let bestForward = forward;
+      let bestStrafe = strafe;
+
+      for (let candidateForward = -1; candidateForward <= 1; candidateForward++) {
+        for (let candidateStrafe = -1; candidateStrafe <= 1; candidateStrafe++) {
+          if (!candidateForward && !candidateStrafe) {
+            continue;
+          }
+
+          const angle = movementYaw(toYaw, candidateForward, candidateStrafe);
+          const distance = angleDistance(wanted, angle);
+
+          if (distance < best) {
+            best = distance;
+            bestForward = candidateForward;
+            bestStrafe = candidateStrafe;
+          }
+        }
+      }
+
+      return {
+        ...input,
+        fwd: bestForward,
+        strafe: bestStrafe
+      };
+    }
+
+    function installMoveFixHook(game) {
+      if (!game || typeof game.readInput !== 'function') {
+        return;
+      }
+
+      const originalReadInput = game.readInput;
+
+      if (originalReadInput.__solsticeMoveFix) {
+        return;
+      }
+
+      const wrapped = function auraReadInput(...args) {
+        const input = originalReadInput.apply(this, args);
+
+        if (!config.moveFix) {
+          return input;
+        }
+
+        if (moveFixState) {
+          return applyMoveFix(input, moveFixState.fromYaw, moveFixState.toYaw);
+        }
+
+        if (!renderAim || !Number(input?.fwd) && !Number(input?.strafe)) {
+          return input;
+        }
+
+        const player = window.game?.player;
+
+        if (!player) {
+          return input;
+        }
+
+        const fromYaw = player === propsPlayer
+          ? actualPlayerYaw
+          : Number(player.yaw) || 0;
+        clientMoveFixState = {
+          fromYaw,
+          toYaw: renderAim.yaw
+        };
+
+        return applyMoveFix(input, fromYaw, renderAim.yaw);
+      };
+
+      try {
+        Object.defineProperty(wrapped, '__solsticeMoveFix', { value: true });
+      } catch {
+
+      }
+
+      game.readInput = wrapped;
+    }
+
+    function installClientMoveFix(player) {
+      if (!player || typeof player.tick !== 'function' || player.tick.__solsticeMoveFix) {
+        return;
+      }
+
+      const originalTick = player.tick;
+
+      const wrapped = function auraPlayerTick(...args) {
+        const state = clientMoveFixState;
+        const jumping = Boolean(args[0]?.jump);
+        clientMoveFixState = null;
+
+        if (!config.moveFix || (!state && !(jumping && renderAim))) {
+          return originalTick.apply(this, args);
+        }
+
+        const oldYaw = aimYaw;
+        aimYaw = state ? state.toYaw : renderAim.yaw;
+
+        try {
+          return originalTick.apply(this, args);
+        } finally {
+          aimYaw = oldYaw;
+        }
+      };
+
+      try {
+        Object.defineProperty(wrapped, '__solsticeMoveFix', { value: true });
+      } catch {
+
+      }
+
+      player.tick = wrapped;
+    }
+
     function installProps(player) {
       if (propsPlayer === player || !player || Object.getOwnPropertyDescriptor(player, 'yaw')?.get) {
         return;
@@ -961,6 +1194,7 @@
 
       let actualYaw = Number(player.yaw) || 0;
       let actualPitch = Number(player.pitch) || 0;
+      actualPlayerYaw = actualYaw;
 
       try {
         Object.defineProperty(player, 'yaw', {
@@ -971,6 +1205,7 @@
           },
           set(value) {
             actualYaw = Number(value) || 0;
+            actualPlayerYaw = actualYaw;
           }
         });
 
@@ -1062,12 +1297,69 @@
       };
     }
 
+    function currentAimInjection() {
+      if (!enabled || !target) {
+        return null;
+      }
+
+      const aim = window.SolsticeAuraAimPoint;
+
+      if (!aim || !aim.point || !aim.origin) {
+        return null;
+      }
+
+      if (performance.now() - Number(aim.at || 0) > 150) {
+        return null;
+      }
+
+      return aim;
+    }
+
     function installFireHooks(xz) {
       if (fireHooksInstalled || !xz) {
         return;
       }
 
       fireHooksInstalled = true;
+
+      if (typeof xz.trace === 'function' && !xz.trace.__solsticeAuraTrace) {
+        const originalTrace = xz.trace;
+        const wrappedTrace = function auraTrace(game, shooter, origin, direction, ...rest) {
+          const aim = currentAimInjection();
+
+          if (aim && game?.player && shooter === game.player) {
+            const dx = aim.point.x - origin[0];
+            const dy = aim.point.y - origin[1];
+            const dz = aim.point.z - origin[2];
+            const length = Math.hypot(dx, dy, dz);
+
+            if (length > 0.001) {
+              direction = [dx / length, dy / length, dz / length];
+            }
+          }
+
+          return originalTrace.call(this, game, shooter, origin, direction, ...rest);
+        };
+
+        Object.defineProperty(wrappedTrace, '__solsticeAuraTrace', { value: true });
+        xz.trace = wrappedTrace;
+      }
+
+      if (typeof xz.tracer === 'function' && !xz.tracer.__solsticeAuraTracer) {
+        const originalTracer = xz.tracer;
+        const wrappedTracer = function auraTracer(game, origin, endpoint, ...rest) {
+          const aim = currentAimInjection();
+
+          if (aim && game?.player) {
+            endpoint = [aim.point.x, aim.point.y, aim.point.z];
+          }
+
+          return originalTracer.call(this, game, origin, endpoint, ...rest);
+        };
+
+        Object.defineProperty(wrappedTracer, '__solsticeAuraTracer', { value: true });
+        xz.tracer = wrappedTracer;
+      }
 
       if (typeof xz.fireSoundOf === 'function' && !xz.fireSoundOf.__solsticeAuraFireSound) {
         const originalFireSoundOf = xz.fireSoundOf;
@@ -1129,6 +1421,7 @@
             return;
           }
 
+          randomAimEpoch++;
           clearFireAim();
           setFireHeld(false);
 
@@ -1254,8 +1547,18 @@
           return originalDrawMob.call(this, entity, ...args);
         }
 
+        installProps(this.player);
+        installMoveFixHook(this);
+
         const yaw = this.player.yaw;
         const pitch = this.player.pitch;
+        const oldMoveFix = moveFixState;
+        const fromYaw = propsPlayer === this.player
+          ? actualPlayerYaw
+          : Number(yaw) || 0;
+        moveFixState = config.moveFix
+          ? { fromYaw, toYaw: renderAim.yaw }
+          : null;
 
         this.player.yaw = renderAim.yaw;
         this.player.pitch = renderAim.pitch;
@@ -1265,6 +1568,7 @@
         } finally {
           this.player.yaw = yaw;
           this.player.pitch = pitch;
+          moveFixState = oldMoveFix;
         }
       };
     }
@@ -1333,9 +1637,12 @@
       config = {
         mode,
         range: Number.isFinite(range) ? bridge.clamp(range, 0, bridge.game === 'potatoepic' ? 1000 : 120) : 20,
-        attackThroughWalls: data.attackThroughWalls !== false
+        attackThroughWalls: data.attackThroughWalls !== false,
+        randomAimPoint: data.randomAimPoint === true,
+        moveFix: data.moveFix === true
       };
       enabled = Boolean(data.enabled);
+      randomAimEpoch++;
 
       if (!enabled) {
         target = null;
@@ -1343,6 +1650,7 @@
         renderAim = null;
         aimPoint = null;
         window.SolsticeAuraTarget = null;
+        window.SolsticeAuraAimPoint = null;
         setAuraMouseHeld(false);
         clearFireAim();
         setFireHeld(false);
@@ -1356,6 +1664,7 @@
         renderAim = null;
         aimPoint = null;
         window.SolsticeAuraTarget = null;
+        window.SolsticeAuraAimPoint = null;
         setAuraMouseHeld(false);
         setFireHeld(false);
         return;
@@ -1369,6 +1678,7 @@
         renderAim = null;
         aimPoint = null;
         window.SolsticeAuraTarget = null;
+        window.SolsticeAuraAimPoint = null;
         setAuraMouseHeld(false);
         setFireHeld(false);
         return;
@@ -1382,6 +1692,7 @@
         renderAim = null;
         aimPoint = null;
         window.SolsticeAuraTarget = null;
+        window.SolsticeAuraAimPoint = null;
         setAuraMouseHeld(false);
         setFireHeld(false);
 
@@ -1396,6 +1707,11 @@
       aimPoint = selected.point;
       window.SolsticeAuraTarget = selected.actor;
       window.SolsticeAuraTargetAt = performance.now();
+      window.SolsticeAuraAimPoint = {
+        origin: { x: eye.x, y: eye.y, z: eye.z },
+        point: { x: selected.point.x, y: selected.point.y, z: selected.point.z },
+        at: performance.now()
+      };
 
       if (config.mode === 'Single') {
         singleTarget = target;
@@ -1409,6 +1725,8 @@
       };
       installRenderHook(window.game);
       installProps(window.game?.player);
+      installMoveFixHook(window.game);
+      installClientMoveFix(window.game?.player);
       installTriggerHook(window.game);
       installFireHooks(window.XZ);
       setAuraMouseHeld(true);
