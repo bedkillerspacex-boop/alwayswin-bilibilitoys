@@ -3,9 +3,37 @@
 
   const MODULE = 'CookieLogin';
   const ALWAYSWIN_COOKIE_BASE = 'https://alwayswin.firebounce.today';
+  const PENDING_TOAST_KEY = 'solstice_cookie_toast_pending';
   let input = null;
   let busy = false;
   let cancelTimer = 0;
+  let audioCtx = null;
+
+  function playSuccessSound() {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      const now = audioCtx.currentTime;
+      [880, 1318.5].forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        const start = now + idx * 0.085;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.18, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(start);
+        osc.stop(start + 0.19);
+      });
+    } catch {}
+  }
 
   function cookiesFromToken(token) {
     const lists = [
@@ -43,11 +71,65 @@
     return list && list.length ? list.filter((domain) => typeof domain === 'string') : ['.bilibili.com'];
   }
 
+  function showNotice(message, isError = false, duration = 4.5, persistForReload = false) {
+    if (persistForReload) {
+      try {
+        sessionStorage.setItem(PENDING_TOAST_KEY, JSON.stringify({
+          message: String(message),
+          isError: Boolean(isError),
+          expiresAt: Date.now() + 8000
+        }));
+      } catch {}
+    }
+
+    document.dispatchEvent(new CustomEvent('solstice:notify', {
+      detail: { message, duration }
+    }));
+
+    let box = document.getElementById('solstice-cookie-toast');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'solstice-cookie-toast';
+      box.style.cssText = 'position:fixed;top:24px;left:50%;transform:translateX(-50%);z-index:2147483647;padding:11px 20px;border-radius:10px;font-size:13px;font-weight:700;font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.55);pointer-events:none;transition:opacity .25s;backdrop-filter:blur(8px);';
+      (document.documentElement || document.body).appendChild(box);
+    } else if (box.parentNode !== (document.documentElement || document.body)) {
+      (document.documentElement || document.body).appendChild(box);
+    }
+    box.style.background = isError ? 'rgba(42,16,20,.96)' : 'rgba(16,32,24,.96)';
+    box.style.border = isError ? '1px solid rgba(255,107,107,.6)' : '1px solid rgba(47,224,126,.6)';
+    box.style.color = isError ? '#ff8a8a' : '#4ade80';
+    box.style.opacity = '1';
+    box.textContent = String(message);
+    clearTimeout(box._hideTimer);
+    box._hideTimer = setTimeout(() => {
+      if (box) box.style.opacity = '0';
+    }, Math.max(1500, duration * 1000));
+  }
+
+  function restorePendingNotice() {
+    try {
+      const raw = sessionStorage.getItem(PENDING_TOAST_KEY);
+      if (!raw) return;
+      sessionStorage.removeItem(PENDING_TOAST_KEY);
+      const data = JSON.parse(raw);
+      if (!data?.message || (data.expiresAt && Date.now() > data.expiresAt)) return;
+      const fire = () => showNotice(data.message, Boolean(data.isError), 4.5, false);
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => setTimeout(fire, 150), { once: true });
+      } else {
+        setTimeout(fire, 150);
+      }
+    } catch {}
+  }
+
+  restorePendingNotice();
+
   function invalid(message) {
     const module = getMod(MODULE);
     if (module?.on) {
       setModuleOn(module, false);
     }
+    showNotice(`[CookieLogin] ${message}`, true, 4.5);
     console.warn(`[CookieLogin] ${message}`);
   }
 
@@ -171,6 +253,11 @@
     return true;
   }
 
+  function formatQuotaText(quota) {
+    if (!quota || typeof quota !== 'object') return '';
+    return `（额度 5m:${quota.used5m ?? 0}/${quota.max5m ?? 18} · 1h:${quota.used1h ?? 0}/${quota.max1h ?? 90} · 24h:${quota.used1d ?? 0}/${quota.max1d ?? 120}）`;
+  }
+
   async function load(file) {
     if (!file || busy) {
       return;
@@ -197,8 +284,13 @@
       return;
     }
 
-    await applyTokenData(token);
+    const ok = await applyTokenData(token);
     finish();
+    if (ok) {
+      playSuccessSound();
+      showNotice('Cookie 登录成功！', false, 4.5, true);
+      setTimeout(() => location.reload(), 650);
+    }
   }
 
   async function claimAlwaysWinCookie(checkLive = false) {
@@ -213,6 +305,7 @@
     }
 
     busy = true;
+    showNotice('正在获取 AlwaysWin IRC Cookie...', false, 3);
     try {
       const claimRes = await fetch(`${ALWAYSWIN_COOKIE_BASE}/cookie/api/claim`, {
         method: 'POST',
@@ -237,7 +330,13 @@
       }
 
       const token = await dlRes.json();
-      await applyTokenData(token);
+      const ok = await applyTokenData(token);
+      if (ok) {
+        playSuccessSound();
+        const quotaText = formatQuotaText(claimData.quota);
+        showNotice(`Cookie 登录成功${quotaText}`, false, 4.5, true);
+        setTimeout(() => location.reload(), 650);
+      }
     } catch (error) {
       invalid(error?.message || 'AlwaysWin Cookie 请求失败');
     } finally {

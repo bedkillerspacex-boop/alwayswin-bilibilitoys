@@ -63,6 +63,15 @@
     }
   });
 
+  document.addEventListener('solstice:notify', (event) => {
+    const message = event.detail?.message;
+    const duration = Number(event.detail?.duration) || 4;
+
+    if (message) {
+      add(String(message), duration);
+    }
+  });
+
   function draw(dt) {
     const module = getMod('Notifications');
 
