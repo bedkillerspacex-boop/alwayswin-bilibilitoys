@@ -479,7 +479,7 @@
       return false;
     }
 
-    if (guardValue('In Game Only', false) && !gamePlaying) {
+    if (!IS_POTATO && guardValue('In Game Only', false) && !gamePlaying) {
       return false;
     }
 
@@ -805,12 +805,19 @@
 
   function isGameSource(source) {
     for (const frame of document.querySelectorAll('iframe')) {
-      if (
-        (frame.src.startsWith(`${GAME_ORIGIN}/toy/golden-hour/`) ||
-         frame.src.startsWith(`${GAME_ORIGIN}/toy/potatoepic/`)) &&
-        frame.contentWindow === source
-      ) {
-        return true;
+      try {
+        const url = new URL(frame.src || frame.getAttribute('src') || '', location.href);
+        if (
+          url.origin === GAME_ORIGIN &&
+          (url.pathname.startsWith('/toy/golden-hour/') ||
+           url.pathname === '/toy/potatoepic' ||
+           url.pathname.startsWith('/toy/potatoepic/')) &&
+          frame.contentWindow === source
+        ) {
+          return true;
+        }
+      } catch {
+
       }
     }
 
@@ -880,13 +887,17 @@
   }, true);
 
   window.addEventListener('message', (event) => {
-    if (event.origin !== GAME_ORIGIN || !isGameSource(event.source)) {
+    if (event.origin !== GAME_ORIGIN) {
       return;
     }
 
     const data = event.data;
 
     if (!data || typeof data !== 'object') {
+      return;
+    }
+
+    if (data.channel !== 'solstice-key' && data.channel !== 'rise-key' && !isGameSource(event.source)) {
       return;
     }
 

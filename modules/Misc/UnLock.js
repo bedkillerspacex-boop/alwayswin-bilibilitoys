@@ -91,6 +91,7 @@
     let originalCanUse = null;
     let originalProfile = null;
     let originalWriteProfile = null;
+    let originalHudUnlock = null;
     let catalogUnlockables = null;
     const names = ['ar', 'smg', 'shotgun', 'pistol', 'm200', 'rpk', 'acr', 'vector', 'scar', 'mk14'];
     const MIN_RANK_55_XP = 1055700;
@@ -283,8 +284,39 @@
       }
     }
 
+    function installHudUnlockGuard() {
+      const hud = game()?.hud;
+      if (!hud || typeof hud.unlock !== 'function' || hud.unlock.__solsticeGuarded) {
+        return;
+      }
+      originalHudUnlock = hud.unlock;
+      const wrapped = function guardedUnlock(weapon, camo) {
+        if (!camo || typeof camo !== 'object' || !camo.id || !camo.name) {
+          return;
+        }
+        return originalHudUnlock.call(this, weapon, camo);
+      };
+      wrapped.__solsticeGuarded = true;
+      hud.unlock = wrapped;
+    }
+
+    function removeHudUnlockGuard() {
+      const hud = game()?.hud;
+      if (originalHudUnlock && hud && hud.unlock && hud.unlock.__solsticeGuarded) {
+        hud.unlock = originalHudUnlock;
+      }
+      originalHudUnlock = null;
+    }
+
     function applyProfile() {
       installProfileGuard();
+      installHudUnlockGuard();
+      const hud = game()?.hud;
+      if (hud?.stat && Array.isArray(hud.stat.unlocked)) {
+        hud.stat.unlocked = hud.stat.unlocked.filter(
+          (item) => item && item.camo && typeof item.camo === 'object' && item.camo.id && item.camo.name
+        );
+      }
 
       const api = profileApi();
       const profile = api?.readProfile?.();
@@ -431,6 +463,7 @@
       } else {
         stopTimer();
         removeProfileGuard();
+        removeHudUnlockGuard();
         relockWeapons();
         restoreProfile();
       }

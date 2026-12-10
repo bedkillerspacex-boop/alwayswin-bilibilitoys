@@ -22,7 +22,7 @@ if (HUD_LAYOUT.TargetHUD && HUD_LAYOUT.TargetHUD.x === 500 && HUD_LAYOUT.TargetH
 
 function targetHudPlaceholderImage() {
   if (!targetHudPlaceholder) {
-    const source = document.documentElement?.getAttribute('data-solstice-notch');
+    const source = document.documentElement?.getAttribute('data-rise-notch');
     if (!source) return null;
     targetHudPlaceholder = new Image();
     targetHudPlaceholder.src = source;
@@ -87,7 +87,7 @@ function targetHudBarPath(x, y, w, h, r, roundRight) {
 function targetHudBackdrop(x, y, w, h, alpha) {
   if (!targetHudBackdropElement) {
     const element = document.createElement('div');
-    element.id = 'solstice-targethud-backdrop';
+    element.id = 'rise-targethud-backdrop';
     element.style.cssText = [
       'position:absolute',
       'pointer-events:none',
@@ -95,7 +95,7 @@ function targetHudBackdrop(x, y, w, h, alpha) {
       '-webkit-backdrop-filter:blur(7px)',
       'box-sizing:border-box'
     ].join(';');
-    const host = document.getElementById('solstice-root') || document.documentElement;
+    const host = document.getElementById('rise-root') || document.documentElement;
     const canvas = document.getElementById('hud');
     host.insertBefore(element, canvas || null);
     targetHudBackdropElement = element;
@@ -367,7 +367,7 @@ window.addEventListener('message', (event) => {
 
   const data = event.data;
 
-  if (!data || data.channel !== 'solstice-targethud' || data.type !== 'state') {
+  if (!data || data.channel !== 'rise-targethud' || data.type !== 'state') {
     return;
   }
 
@@ -377,7 +377,7 @@ window.addEventListener('message', (event) => {
 
 register({
   name: 'TargetHUD',
-  desc: 'Shows target information',
+  desc: "Displays information about the entity you're fighting",
   cat: 'Visual',
   nm: { l: 'targethud', ls: 'target hud', n: 'TargetHUD', ns: 'Target HUD' },
   disp: 'Style',

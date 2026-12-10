@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  if (window.__solsticeCreativeLegacy) {
+  if (window.__riseCreativeLegacy) {
     return;
   }
 
@@ -28,7 +28,7 @@
   }
 
   function installClass() {
-    if (window.__solsticeCreativeLegacy || installingClass) {
+    if (window.__riseCreativeLegacy || installingClass) {
       return;
     }
 
@@ -46,7 +46,7 @@
       }
 
       if (typeof window.CreativeScreen === 'function') {
-        window.__solsticeCreativeLegacy = true;
+        window.__riseCreativeLegacy = true;
         return;
       }
 
@@ -65,7 +65,7 @@
       })();`);
 
       if (typeof window.CreativeScreen === 'function') {
-        window.__solsticeCreativeLegacy = true;
+        window.__riseCreativeLegacy = true;
       }
     } catch {
 

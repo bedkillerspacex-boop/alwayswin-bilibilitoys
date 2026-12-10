@@ -21,7 +21,12 @@ function drawArrayList(dt){
   const glow=glS?glS.v===1:true;
   const glowStrength=(gstS?gstS.v:1)*100;
   const FS=25;
+  const AL_FONT=`700 ${FS}px system-ui, -apple-system, "Segoe UI", Arial, sans-serif`;
+  const alWidth=(s)=>{ if(!s) return 0; ctx.font=AL_FONT; return ctx.measureText(s).width; };
   ctx.save(); ctx.scale(K,K);
+  ctx.font=AL_FONT;
+  ctx.textAlign='left';
+  ctx.textBaseline='top';
   const AW=W/K, gmx=S.mx/K, gmy=S.my/K;
   const layout=hudElement('Arraylist',Math.max(0,AW-220),5,210,120);
   const sc=hudApplyScale(layout);
@@ -33,7 +38,8 @@ function drawArrayList(dt){
     const name=modName(m);
     const dTxt=renderMode?modDisplayText(m):'';
     const disp=dTxt?(' '+dTxt):'';
-    return {m,name,disp,w:tw(name,FS,true)+(disp?tw(disp,FS,true):0)};
+    const nameW=alWidth(name), suffW=alWidth(disp);
+    return {m,name,disp,nameW,suffW,w:nameW+suffW};
   }).sort((a,b)=>b.w-a.w);
 
   let y=layout.y, rows=[], maxRowW=0;
@@ -41,7 +47,7 @@ function drawArrayList(dt){
     const m=p.m;
     if(m.animList<0.01) continue;
     const color=themed(y*2);
-    const nameW=tw(p.name,FS,true), suffW=p.disp?tw(p.disp,FS,true):0;
+    const nameW=p.nameW, suffW=p.suffW;
     const totalW=nameW+suffW+16;
     if(totalW>maxRowW) maxRowW=totalW;
     let tx=rightEdge-10;
@@ -65,12 +71,15 @@ function drawArrayList(dt){
       const blur=Math.min(22,Math.max(6,glowStrength*0.18));
       if(perfRow) perfRow.glow(r.tx-8,r.y-5,r.nameW+r.suffW+16,FS+10,r.color,blur,0.55*r.anim);
       else {
-        ctx.save(); ctx.shadowColor=rgb(r.color,0.5*r.anim); ctx.shadowBlur=blur;
+        ctx.save(); ctx.font=AL_FONT; ctx.textAlign='left'; ctx.textBaseline='top';
+        ctx.shadowColor=rgb(r.color,0.5*r.anim); ctx.shadowBlur=blur;
         ctx.fillStyle=rgb(r.color,r.anim); ctx.fillText(r.name,r.tx,r.y); ctx.restore();
       }
     }
 
-    setFont(FS,true);
+    ctx.font=AL_FONT;
+    ctx.textAlign='left';
+    ctx.textBaseline='top';
     ctx.fillStyle=rgb(r.color,r.anim);
     ctx.fillText(r.name,r.tx,r.y);
     if(r.suff){ ctx.fillStyle=rgb([229,229,229],r.anim); ctx.fillText(r.suff,r.tx+r.nameW,r.y); }

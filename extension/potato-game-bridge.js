@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  if (window.SolsticeGame?.game === 'potatoepic') {
+  if (window.RiseGame?.game === 'potatoepic' || window.SolsticeGame?.game === 'potatoepic') {
     return;
   }
 
@@ -197,37 +197,11 @@
   function actorProxy(entity) {
     return {
       _entity: entity,
-      get id() {
-        if (entity.xzeNet != null) return String(entity.xzeNet);
-        if (entity.id != null) return String(entity.id);
-        if (entity.eid != null) return String(entity.eid);
-        if (entity.peer?.id != null) return String(entity.peer.id);
-        const raw = entity.name ?? entity.rawName ?? entity.displayName ?? entity.customName;
-        return raw ? String(raw).replace(/\u00a7./g, '').slice(0, 64) : null;
-      },
-      get isBot() {
-        const duel = window.XZ?.duel;
-        if (Array.isArray(duel?.bots) && duel.bots.some((b) => b && b.e === entity)) {
-          return true;
-        }
-        if (entity?.xzeNet || entity?.peer || entity?.xzMate) return false;
-        if (entity?.xzDuel === true && entity?.remote === true && !duel?.ai) return false;
-        return Boolean(
-          entity?.type !== 'player' ||
-          entity?.xzeBot ||
-          entity?.xzDummy ||
-          entity?.bot ||
-          entity?.isBot ||
-          entity?.ai ||
-          (!entity?.peer && !entity?.xzeNet) ||
-          (typeof entity?.look?.skin === 'string' && entity.look.skin.startsWith('p:xze_'))
-        );
-      },
       get pos() {
         return entityPosition(entity);
       },
       get team() {
-        return entity?.xzMate === true ? 0 : 1;
+        return 1;
       },
       get alive() {
         return isAlive(entity);
@@ -239,17 +213,11 @@
         return entityBox(entity);
       },
       get name() {
-        const raw = entity.xzeName || entity.peer?.name || entity.peer?.nick || entity.name || entity.rawName || entity.displayName || entity.customName || entity.type || 'Target';
+        const raw = entity.name ?? entity.rawName ?? entity.displayName ?? entity.customName ?? entity.type ?? 'Target';
         return String(raw).replace(/\u00a7./g, '').slice(0, 64);
       },
       get type() {
         return entity.type || 'player';
-      },
-      get yaw() {
-        return Number(entity.yaw) || 0;
-      },
-      get pitch() {
-        return Number(entity.pitch) || 0;
       },
       get health() {
         const peerHealth = Number(entity.peer?.state?.health);
@@ -367,15 +335,15 @@
   function installXZHooks() {
     const xz = window.XZ;
 
-    if (!xz || typeof xz.onFired !== 'function' || xz.onFired.__solsticeTargetHud) {
+    if (!xz || typeof xz.onFired !== 'function' || xz.onFired.__riseTargetHud) {
       return;
     }
 
     const original = xz.onFired;
 
-    const wrapped = function solsticeTargetHudFired(firedGame, player, ...args) {
+    const wrapped = function riseTargetHudFired(firedGame, player, ...args) {
       try {
-        const target = window.SolsticeAuraTarget;
+        const target = window.RiseAuraTarget;
         const entity = target?._entity;
 
         if (firedGame?.player === player && entity) {
@@ -388,7 +356,6 @@
               * (Number(gun.head) || 2)
               * Math.max(1, Number(gun.pellets) || 1);
             targetHudShotTarget = targetHudTargetId(entity);
-            window.__solsticeLastShotAt = performance.now();
           }
         }
       } catch {
@@ -398,7 +365,7 @@
       return original.apply(this, arguments);
     };
 
-    Object.defineProperty(wrapped, '__solsticeTargetHud', { value: true });
+    Object.defineProperty(wrapped, '__riseTargetHud', { value: true });
     xz.onFired = wrapped;
   }
 
@@ -459,6 +426,11 @@
   let lastHudHiddenAt = 0;
   let lastHudHeadKey = '';
   let lastHudHeadSentAt = 0;
+  let lastLevelInfoAt = 0;
+  let lastLevelTick = -1;
+  let lastLevelTickPos = null;
+  let levelBps = 0;
+  const levelBpsHistory = [];
 
   function cleanTargetName(entity) {
     const raw = entity?.name ?? entity?.rawName ?? entity?.displayName ?? entity?.customName ?? entity?.type ?? 'Target';
@@ -518,120 +490,11 @@
     });
   }
 
-  function postTargetHud(now) {
-    if (window.parent === window) return;
-
-    if (now - lastHudAt < 33) return;
-    lastHudAt = now;
-
-    let actor = window.SolsticeAuraTarget;
-    const targetAt = Number(window.SolsticeAuraTargetAt) || 0;
-    let fresh = Boolean(
-      actor &&
-      actor.alive !== false &&
-      game?.state === 'play' &&
-      !game.ui?.screen &&
-      now - targetAt < 800
-    );
-
-    if (!fresh && game?.state === 'play' && !game.ui?.screen && game?.player) {
-      const lp = playerProxy(game.player);
-      const all = remoteActors(lp);
-      if (targetHudShotTarget && now - (window.__solsticeLastShotAt || 0) < 2500) {
-        const hitActor = all.find((a) => a !== lp && targetHudTargetId(a._entity) === targetHudShotTarget && a.alive !== false);
-        if (hitActor) {
-          actor = hitActor;
-          fresh = true;
-        }
-      }
-      if (!fresh) {
-        const cam = cameraProxy();
-        const eye = cam.position;
-        const fwd = cam.getWorldDirection(makeVector());
-        let bestAngle = 10 * (Math.PI / 180);
-        for (const a of all) {
-          if (!isEnemy(a, lp) || a.isBot) continue;
-          const aim = headPoint(a, makeVector());
-          const dx = aim.x - eye.x;
-          const dy = aim.y - eye.y;
-          const dz = aim.z - eye.z;
-          const dist = Math.hypot(dx, dy, dz);
-          if (dist < 0.1 || dist > 80) continue;
-          const dot = Math.max(-1, Math.min(1, (dx * fwd.x + dy * fwd.y + dz * fwd.z) / dist));
-          const ang = Math.acos(dot);
-          if (ang < bestAngle && worldLineClear(eye, aim)) {
-            bestAngle = ang;
-            actor = a;
-            fresh = true;
-          }
-        }
-      }
-    }
-
-    if (!fresh) {
-      if (now - lastHudHiddenAt < 120) return;
-      lastHudHiddenAt = now;
-      window.parent.postMessage({
-        channel: 'solstice-targethud',
-        type: 'state',
-        hasTarget: false
-      }, PARENT_ORIGIN);
-      return;
-    }
-
-    lastHudHiddenAt = 0;
-    const entity = actor._entity;
-    const skin = targetSkin(actor);
-    const headKey = skin || 'default';
-    ensureHudHead(skin);
-
-    const head = hudHeadCache.get(headKey) || hudHeadCache.get(skin) || null;
-    let sendHead = null;
-
-    if (head && (headKey !== lastHudHeadKey || now - lastHudHeadSentAt > 2000)) {
-      sendHead = head;
-      lastHudHeadKey = headKey;
-      lastHudHeadSentAt = now;
-    }
-
-    const health = Number(actor.health);
-    const maxHealth = Number(actor.maxHealth) || 20;
-    const healthKnown = Number.isFinite(Number(entity?.peer?.state?.health)) || (entity?.type !== 'player' && Number.isFinite(Number(entity?.health)));
-    const localHealth = Number(game?.player?.health) || 0;
-
-    window.parent.postMessage({
-      channel: 'solstice-targethud',
-      type: 'state',
-      hasTarget: true,
-      at: now,
-      id: String(entity?.id ?? entity?.runtimeId ?? entity?.name ?? headKey),
-      name: entity?.type === 'player' ? cleanTargetName(entity) : 'Mob',
-      health: Number.isFinite(health) ? health : maxHealth,
-      healthKnown,
-      maxHealth,
-      localHealth,
-      absorption: Number(actor.absorption) || 0,
-      hurtTime: Number(actor.hurtTime) || 0,
-      lastDamage: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotDamage : 0,
-      damageId: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotId : 0,
-      headKey,
-      head: sendHead,
-      status: localHealth >= health ? 'Winning' : 'Losing'
-    }, PARENT_ORIGIN);
-  }
-
-  let lastLevelInfoAt = 0;
-  let lastLevelTick = -1;
-  let lastLevelTickPos = null;
-  let levelBps = 0;
-  const levelBpsHistory = [];
-
   function postLevelInfo(now) {
     try {
       if (window.parent === window) return;
 
       if (now - lastLevelInfoAt < 33) return;
-      const prevAt = lastLevelInfoAt;
       lastLevelInfoAt = now;
 
       const player = game?.player;
@@ -665,7 +528,7 @@
           lastLevelTickPos = [x, y, z];
           bps = levelBps;
         } else if (lastLevelTickPos) {
-          const elapsed = Math.max(0.001, Math.min(0.5, (now - prevAt) / 1000));
+          const elapsed = Math.max(0.001, Math.min(0.5, (now - lastLevelInfoAt) / 1000));
           const distance = Math.hypot(x - lastLevelTickPos[0], z - lastLevelTickPos[2]);
           bps = distance / elapsed;
           lastLevelTickPos = [x, y, z];
@@ -690,12 +553,21 @@
       }
 
       let seed = null;
+      let raid = false;
 
       try {
-        const R = window.XZE?.R;
+        const z = window.XZE;
+        const R = z?.R;
 
         if (R && R.st === 'play' && R.seed != null) {
           seed = String(R.seed);
+        }
+
+        
+        if (z && typeof z.inRaid === 'function') {
+          raid = Boolean(z.inRaid(game));
+        } else {
+          raid = Boolean(R && R.st === 'play' && (R.raid === true || R.mode === 'raid'));
         }
       } catch {
 
@@ -725,21 +597,108 @@
 
       }
 
+      
+      
+      // riseBlank 空屏只是为了让鼠标出来，不算菜单开着，HUD 不能因此隐藏
+      const inGame = Boolean(game && game.state === 'play') && !isMenuScreen(game.ui?.screen);
+
       window.parent.postMessage({
-        channel: 'solstice-levelinfo',
+        channel: 'rise-levelinfo',
         type: 'state',
-        playing: game?.state === 'play',
+        inGame,
         x,
         y,
         z,
         bps,
         averageBps,
         ping,
-        seed
+        seed,
+        raid
+      }, PARENT_ORIGIN);
+      window.parent.postMessage({
+        channel: 'solstice-levelinfo',
+        type: 'state',
+        inGame,
+        x,
+        y,
+        z,
+        bps,
+        averageBps,
+        ping,
+        seed,
+        raid
       }, PARENT_ORIGIN);
     } catch {
 
     }
+  }
+
+  function postTargetHud(now) {
+    if (window.parent === window) return;
+
+    if (now - lastHudAt < 33) return;
+    lastHudAt = now;
+
+    const actor = window.RiseAuraTarget;
+    const targetAt = Number(window.RiseAuraTargetAt) || 0;
+    const fresh = Boolean(
+      actor &&
+      game?.state === 'play' &&
+      !game.ui?.screen &&
+      now - targetAt < 500
+    );
+
+    if (!fresh) {
+      if (now - lastHudHiddenAt < 120) return;
+      lastHudHiddenAt = now;
+      window.parent.postMessage({
+        channel: 'rise-targethud',
+        type: 'state',
+        hasTarget: false
+      }, PARENT_ORIGIN);
+      return;
+    }
+
+    lastHudHiddenAt = 0;
+    const entity = actor._entity;
+    const skin = targetSkin(actor);
+    const headKey = skin || 'default';
+    ensureHudHead(skin);
+
+    const head = hudHeadCache.get(headKey) || hudHeadCache.get(skin) || null;
+    let sendHead = null;
+
+    if (head && (headKey !== lastHudHeadKey || now - lastHudHeadSentAt > 2000)) {
+      sendHead = head;
+      lastHudHeadKey = headKey;
+      lastHudHeadSentAt = now;
+    }
+
+    const health = Number(actor.health);
+    const maxHealth = Number(actor.maxHealth) || 20;
+    const healthKnown = Number.isFinite(Number(entity?.peer?.state?.health)) ||
+      Number.isFinite(Number(entity?.health));
+    const localHealth = Number(game?.player?.health) || 0;
+
+    window.parent.postMessage({
+      channel: 'rise-targethud',
+      type: 'state',
+      hasTarget: true,
+      at: now,
+      id: String(entity?.id ?? entity?.runtimeId ?? entity?.name ?? headKey),
+      name: entity?.type === 'player' ? cleanTargetName(entity) : 'Mob',
+      health: Number.isFinite(health) ? health : maxHealth,
+      healthKnown,
+      maxHealth,
+      localHealth,
+      absorption: Number(actor.absorption) || 0,
+      hurtTime: Number(actor.hurtTime) || 0,
+      lastDamage: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotDamage : 0,
+      damageId: targetHudShotTarget === targetHudTargetId(entity) ? targetHudShotId : 0,
+      headKey,
+      head: sendHead,
+      status: localHealth >= health ? 'Winning' : 'Losing'
+    }, PARENT_ORIGIN);
   }
 
   let lastInputAt = 0;
@@ -751,7 +710,7 @@
 
     lastInputAt = now;
     const keys = game?.keys || {};
-    const playing = Boolean(game?.state === 'play' && !game?.ui?.screen);
+    const playing = Boolean(game?.state === 'play') && !isMenuScreen(game?.ui?.screen);
     const w = Boolean(keys.KeyW || keys.w || keys.ArrowUp);
     const a = Boolean(keys.KeyA || keys.a || keys.ArrowLeft);
     const s = Boolean(keys.KeyS || keys.s || keys.ArrowDown);
@@ -759,7 +718,7 @@
     const space = Boolean(keys.Space || keys[' '] || keys.space);
 
     window.parent.postMessage({
-      channel: 'solstice-input',
+      channel: 'rise-input',
       type: 'state',
       w: playing && w,
       a: playing && a,
@@ -773,21 +732,9 @@
   function runFrame(now) {
     const dt = lastFrameAt ? Math.min(0.1, Math.max(0, (now - lastFrameAt) / 1000)) : 1 / 60;
     lastFrameAt = now;
-    try {
-      postLevelInfo(now);
-    } catch {
-
-    }
-    try {
-      postTargetHud(now);
-    } catch {
-
-    }
-    try {
-      postInputState(now);
-    } catch {
-
-    }
+    postLevelInfo(now);
+    postTargetHud(now);
+    postInputState(now);
 
     if (game?.state === 'play' && !game.ui?.screen) {
       for (const callback of frameCallbacks) {
@@ -862,18 +809,21 @@
     );
   }
 
-  function getEye() {
-    const p = game?.player;
-    if (!p) return makeVector(0, 0, 0);
-    try {
-      const eye = typeof window.XZ?.eyeOf === 'function' ? window.XZ.eyeOf(p) : null;
-      if (eye && eye.every(Number.isFinite)) {
-        return makeVector(eye[0], eye[1], eye[2]);
-      }
-    } catch {}
-    const pos = entityPosition(p);
-    const eyeH = p.sneaking ? 1.27 : 1.62;
-    return makeVector(pos.x, pos.y + eyeH, pos.z);
+  function headPoint(actor, out = makeVector()) {
+    const entity = actor?._entity;
+    if (!entity) return out.set(0, 0, 0);
+
+    const head = headBox(actor);
+    if (head) {
+      return out.set(
+        (head[0] + head[3]) * 0.5,
+        (head[1] + head[4]) * 0.5,
+        (head[2] + head[5]) * 0.5
+      );
+    }
+
+    const aim = entityAimPoint(entity);
+    return out.set(aim.x, aim.y, aim.z);
   }
 
   function headBox(actor) {
@@ -921,23 +871,6 @@
     ];
   }
 
-  function headPoint(actor, out = makeVector()) {
-    const entity = actor?._entity;
-    if (!entity) return out.set(0, 0, 0);
-
-    const head = headBox(actor);
-    if (head) {
-      return out.set(
-        (head[0] + head[3]) * 0.5,
-        (head[1] + head[4]) * 0.5,
-        (head[2] + head[5]) * 0.5
-      );
-    }
-
-    const aim = entityAimPoint(entity);
-    return out.set(aim.x, aim.y, aim.z);
-  }
-
   function worldLineClear(origin, end) {
     if (!game?.raycast) return true;
     const dx = end.x - origin.x;
@@ -959,82 +892,23 @@
     }
   }
 
-  const features = new Map();
-  const resetHooks = [];
-  let uiOpen = false;
-
-  if (typeof Element !== 'undefined' && Element.prototype?.requestPointerLock && !Element.prototype.requestPointerLock.__solsticePotatoLock) {
-    const origReqLock = Element.prototype.requestPointerLock;
-    const wrappedReqLock = function requestPointerLock(...args) {
-      if (uiOpen) {
-        return Promise.resolve();
-      }
-      return origReqLock.apply(this, args);
-    };
-    Object.defineProperty(wrappedReqLock, '__solsticePotatoLock', { value: true });
-    Element.prototype.requestPointerLock = wrappedReqLock;
-  }
-
-  for (const evtName of ['mousemove', 'mousedown', 'mouseup', 'pointermove', 'pointerdown', 'pointerup', 'wheel']) {
-    window.addEventListener(evtName, (e) => {
-      if (!uiOpen) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    }, true);
-  }
-
-  function provide(name, value) {
-    if (typeof name === 'string' && name) {
-      features.set(name, value);
-    }
-  }
-
-  function getFeature(name) {
-    return typeof name === 'string' ? (features.get(name) ?? null) : null;
-  }
-
-  function onReset(hook) {
-    if (typeof hook === 'function') {
-      resetHooks.push(hook);
-    }
-  }
-
-  let wasInMatch = false;
-  setInterval(() => {
-    const xzeR = window.XZE?.R;
-    const inMatch = Boolean(
-      game &&
-      game.state === 'play' &&
-      (!xzeR || xzeR.st === 'play')
-    );
-    if (wasInMatch && !inMatch) {
-      for (const hook of resetHooks) {
-        try {
-          hook();
-        } catch {}
-      }
-    }
-    wasInMatch = inMatch;
-  }, 500);
-
   const bridge = {
     game: 'potatoepic',
     active: true,
     onConfig,
     onBeforePlayerUpdate,
     onBeforeArsenalUpdate,
-    onReset,
     requestAutoFire,
     rayAabb,
     getContext,
     getGH,
     isEnemy,
-    getEye,
     headPoint,
     headBox,
     worldLineClear,
-    provide,
-    getFeature,
+    getFeature() {
+      return null;
+    },
     clamp(value, min, max) {
       const number = Number(value);
       return Math.max(min, Math.min(max, Number.isFinite(number) ? number : min));
@@ -1047,38 +921,331 @@
     }
   };
 
-  Object.defineProperty(bridge, 'uiOpen', {
-    get() {
-      return uiOpen;
-    }
-  });
-
   Object.defineProperty(bridge, 'physicalRmb', {
     get() {
       return Boolean(game?.mouseBtn?.[2]);
     }
   });
 
+  function gameObject() {
+    return game || window.game || null;
+  }
+
+  function isMenuScreen(screen) {
+    return Boolean(screen) && !screen.riseBlank;
+  }
+
+  let cursorSession = null;
+
+  function blankScreenClass() {
+    if (window.RiseBlankScreen) {
+      return window.RiseBlankScreen;
+    }
+
+    try {
+      if (!window.eval('typeof ContainerScreen === "function"')) {
+        return null;
+      }
+
+      window.eval((() => {
+        class RiseBlankScreen extends ContainerScreen {
+          constructor(g) {
+            super(g, "tab_items", 195, 136, null);
+            this.riseBlank = true;
+            this.keepPointer = false;
+          }
+        }
+        window.RiseBlankScreen = RiseBlankScreen;
+      })());
+    } catch {
+      return null;
+    }
+
+    return window.RiseBlankScreen || null;
+  }
+
+  function blankifyScreen(screen) {
+    const names = new Set();
+
+    let proto = Object.getPrototypeOf(screen);
+
+    while (proto && proto !== Object.prototype) {
+      for (const key of Object.getOwnPropertyNames(proto)) {
+        const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+
+        if (descriptor && typeof descriptor.value === "function") {
+          names.add(key);
+        }
+      }
+
+      proto = Object.getPrototypeOf(proto);
+    }
+
+    for (const key of Object.keys(screen)) {
+      if (typeof screen[key] === "function") {
+        names.add(key);
+      }
+    }
+
+    names.delete("constructor");
+
+    for (const key of names) {
+      try {
+        Object.defineProperty(screen, key, {
+          value: function riseBlankNoop() { },
+          writable: true,
+          configurable: true,
+          enumerable: false
+        });
+      } catch {
+
+      }
+    }
+
+    return screen;
+  }
+
+  function duckScreen(g) {
+    const noop = function () { };
+    const screen = {
+      game: g,
+      riseBlank: true,
+      keepPointer: false,
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0
+    };
+
+    return new Proxy(screen, {
+      get(target, key) {
+        return key in target ? target[key] : noop;
+      },
+      set(target, key, value) {
+        target[key] = value;
+        return true;
+      }
+    });
+  }
+
+  function installBlankScreen() {
+    const g = gameObject();
+
+    if (!g || !g.ui) {
+      return null;
+    }
+
+    const current = g.ui.screen;
+
+    if (isMenuScreen(current)) {
+      return current;
+    }
+
+    if (current && current.riseBlank) {
+      return current;
+    }
+
+    let screen = null;
+
+    try {
+      const C = blankScreenClass();
+
+      if (C) {
+        screen = blankifyScreen(new C(g));
+      }
+    } catch {
+      screen = null;
+    }
+
+    if (!screen) {
+      screen = duckScreen(g);
+    }
+
+    try {
+      g.ui.screen = screen;
+
+      if (typeof g.ui.hideInput === "function") {
+        g.ui.hideInput();
+      }
+
+      if (typeof g.ui.showInput === "function" && false) {
+        g.ui.showInput();
+      }
+    } catch {
+
+    }
+
+    return screen;
+  }
+
+  function closeBlankScreen() {
+    const g = gameObject();
+
+    if (!g || !g.ui) {
+      return;
+    }
+
+    const screen = g.ui.screen;
+
+    if (!screen || !screen.riseBlank) {
+      return;
+    }
+
+    try {
+      if (typeof g.ui.close === "function") {
+        g.ui.close();
+      } else {
+        g.ui.screen = null;
+      }
+    } catch {
+      try {
+        g.ui.screen = null;
+      } catch {
+
+      }
+    }
+  }
+
+  function pauseLike(screen) {
+    if (!screen) return false;
+
+    const name = (screen.constructor && screen.constructor.name) || "";
+
+    return screen.pause === true || screen.isPause === true || /pause/i.test(name);
+  }
+
+  function clearPauseState(g) {
+    try {
+      if (g.paused === true) {
+        g.paused = false;
+      }
+
+      if (g.isPaused === true) {
+        g.isPaused = false;
+      }
+
+      if (g.state === "paused" || g.state === "pause") {
+        g.state = "play";
+      }
+    } catch {
+
+    }
+  }
+
+  function closePauseScreen(g) {
+    try {
+      if (typeof g.ui.close === "function") {
+        g.ui.close();
+      } else {
+        g.ui.screen = null;
+      }
+    } catch {
+      try {
+        g.ui.screen = null;
+      } catch {
+
+      }
+    }
+  }
+
+  function suppressPause() {
+    if (!cursorSession) return;
+
+    const g = gameObject();
+
+    if (!g || !g.ui) return;
+
+    if (performance.now() - cursorSession.at > 900) {
+      return;
+    }
+
+    const screen = g.ui.screen;
+
+    if (!pauseLike(screen) || screen.riseBlank) {
+      return;
+    }
+
+    closePauseScreen(g);
+    clearPauseState(g);
+  }
+
+  function hookPauseGuard() {
+    const g = gameObject();
+
+    if (!g || typeof g.render !== "function") {
+      return;
+    }
+
+    if (g.render === g.__riseGuardRender) {
+      return;
+    }
+
+    const original = g.render;
+    const wrapper = function risePauseGuardRender(...args) {
+      suppressPause();
+      return original.apply(this, args);
+    };
+
+    g.__riseGuardRender = wrapper;
+    g.render = wrapper;
+  }
+
+  function releaseCursor() {
+    const g = gameObject();
+
+    try {
+      const held = Boolean(g && g.rawMouse && (g.rawMouse[0] || g.rawMouse[1] || g.rawMouse[2])) &&
+        Boolean(g.canvas) && document.pointerLockElement === g.canvas;
+
+      if (held && g) {
+        g.unlockOnUp = true;
+      }
+    } catch {
+
+    }
+
+    try {
+      if (document.pointerLockElement) {
+        document.exitPointerLock();
+      }
+    } catch {
+
+    }
+  }
+
+  function startCursorSession() {
+    cursorSession = { at: performance.now() };
+    hookPauseGuard();
+    installBlankScreen();
+    releaseCursor();
+    suppressPause();
+  }
+
+  function endCursorSession() {
+    cursorSession = null;
+    closeBlankScreen();
+  }
   window.addEventListener('message', (event) => {
     if (event.origin !== PARENT_ORIGIN || !event.data || typeof event.data !== 'object') {
       return;
     }
     const data = event.data;
-    if (data.channel === 'solstice-game' && (data.type === 'state' || data.type === 'ui-state')) {
-      uiOpen = Boolean(data.open);
-      if (uiOpen) {
-        try {
-          if (document.pointerLockElement && document.exitPointerLock) {
-            document.exitPointerLock();
-          }
-        } catch {}
-      }
-      return;
-    }
-    if (data.channel === 'solstice-levelinfo' && data.type === 'request') {
+
+    if (data.channel === 'rise-levelinfo' && data.type === 'request') {
       postLevelInfo(performance.now());
       return;
     }
+
+    if (data.channel === 'rise-ui' && data.type === 'cursor') {
+      if (data.value) {
+        startCursorSession();
+      } else {
+        endCursorSession();
+      }
+
+      return;
+    }
+
     const handlers = configHandlers.get(data.channel);
     if (!handlers) return;
     for (const callback of handlers) {
@@ -1091,7 +1258,7 @@
   });
 
   function installAntiCheatSink() {
-    if (typeof WebSocket !== 'function' || WebSocket.__solsticeIcSink) {
+    if (typeof WebSocket !== 'function' || WebSocket.__riseIcSink) {
       return;
     }
 
@@ -1125,8 +1292,8 @@
         }
       }
 
-      if (typeof window.__solsticeOnFiredBase === 'function') {
-        cleanXz.set('onFired', window.__solsticeOnFiredBase);
+      if (typeof window.__riseOnFiredBase === 'function') {
+        cleanXz.set('onFired', window.__riseOnFiredBase);
       }
     }
 
@@ -1186,11 +1353,7 @@
         return false;
       }
 
-      try {
-        return JSON.parse(event.data)?.t === 'icq';
-      } catch {
-        return false;
-      }
+      return true;
     }
 
     function withCleanFindings(handler, thisArg, event) {
@@ -1200,10 +1363,10 @@
       const restoreXz = withCleanXzFunctions();
       const hiddenDom = [];
       const hiddenStorage = [];
-      const solsticeName = /solstice/i;
+      const riseName = /^_*rise/i;
 
       try {
-        for (const element of document.querySelectorAll('[id*="solstice" i], [class*="solstice" i]')) {
+        for (const element of document.querySelectorAll('[id^="rise-" i], [class^="rise-" i]')) {
           const parent = element.parentNode;
 
           if (!parent || !element.isConnected) {
@@ -1221,7 +1384,7 @@
         for (let index = 0; index < localStorage.length; index++) {
           const key = localStorage.key(index);
 
-          if (!key || !solsticeName.test(key)) {
+          if (!key || !riseName.test(key)) {
             continue;
           }
 
@@ -1235,7 +1398,7 @@
 
       Object.getOwnPropertyNames = function getOwnPropertyNames(target) {
         return nativeOwnNames.call(Object, target)
-          .filter((name) => typeof name !== 'string' || !solsticeName.test(name));
+          .filter((name) => typeof name !== 'string' || !riseName.test(name));
       };
 
       Array.prototype.slice = function slice(start, end) {
@@ -1320,14 +1483,14 @@
       }
     }
 
-    const PatchedWebSocket = function SolsticeWebSocket(...args) {
+    const PatchedWebSocket = function RiseWebSocket(...args) {
       const socket = new NativeWebSocket(...args);
       const nativeSend = socket.send;
 
       Object.defineProperty(socket, 'send', {
         configurable: true,
         value: function send(data) {
-          if (!window.__solsticeDisablerActive && typeof data === 'string' && data.includes('"ic"')) {
+          if (typeof data === 'string' && data.includes('"ic"')) {
             try {
               if (JSON.parse(data)?.t === 'ic') {
                 return undefined;
@@ -1358,7 +1521,7 @@
 
     }
 
-    Object.defineProperty(PatchedWebSocket, '__solsticeIcSink', { value: true });
+    Object.defineProperty(PatchedWebSocket, '__riseIcSink', { value: true });
     window.WebSocket = PatchedWebSocket;
     captureCleanXz();
     setInterval(captureCleanXz, 5);
@@ -1366,6 +1529,7 @@
 
   installAntiCheatSink();
 
+  window.RiseGame = bridge;
   window.SolsticeGame = bridge;
   installGameHooks();
   setInterval(installGameHooks, 250);

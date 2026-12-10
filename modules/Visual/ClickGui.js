@@ -11,7 +11,7 @@ function drawClickGui(dt){
   const a=S.anim, s=Math.max(0.0001,S.inScale*K);
   const cg=getMod('ClickGui'); if(cg) cg.on=S.open;
   if(bgImg&&cg) bgImg.style.filter=`blur(${(a*((cg.settings.find(x=>x.n==='Blur Strength')||{v:7}).v)).toFixed(2)}px)`;
-  if(a<=0.0001) return;
+  if(a<=0.0001){ if(!S.open&&typeof hideRiseFrame==='function') hideRiseFrame(); return; }
   if(typeof syncRiseInterfaceSettings==='function') syncRiseInterfaceSettings();
   drawDim(a,S.inScale);
 

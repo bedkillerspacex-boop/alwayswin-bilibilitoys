@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const CHANNEL = 'solstice-player';
+  const CHANNEL = 'rise-player';
   const GAME_ORIGIN = 'https://www.bilibilitoy.com';
   const PARENT_ORIGIN = 'https://www.bilibili.com';
   const HEARTBEAT_MS = 500;
@@ -107,7 +107,7 @@
     let attempts = 0;
 
     function start() {
-      const bridge = window.SolsticeGame;
+      const bridge = window.RiseGame;
 
       if (!bridge) {
         if (attempts++ < 200) {
@@ -510,7 +510,7 @@
         R.net = null;
       }
 
-      if (!xze.__solsticeCreativeDefs && typeof xze.def === 'function') {
+      if (!xze.__riseCreativeDefs && typeof xze.def === 'function') {
         const nativeDef = xze.def;
         const gameItems = typeof ITEMS !== 'undefined' ? ITEMS : [];
         const byKey = new Map();
@@ -564,7 +564,7 @@
 
         try {
           xze.def = wrappedDef;
-          xze.__solsticeCreativeDefs = true;
+          xze.__riseCreativeDefs = true;
         } catch {
 
         }
@@ -579,7 +579,7 @@
       return Boolean(
         R &&
         Array.isArray(R.dyn) &&
-        R.dyn.some((box) => box && box.__solsticeCreativeDrop && box.g && box.g.items && box.g.items.length)
+        R.dyn.some((box) => box && box.__riseCreativeDrop && box.g && box.g.items && box.g.items.length)
       );
     }
 
@@ -645,7 +645,7 @@
               const box = window.XZE.dropItems(g, g.player.pos, items);
 
               if (box) {
-                box.__solsticeCreativeDrop = true;
+                box.__riseCreativeDrop = true;
                 return;
               }
             } catch {

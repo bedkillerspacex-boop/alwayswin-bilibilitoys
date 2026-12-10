@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const CHANNEL = 'solstice-movement';
+  const CHANNEL = 'rise-movement';
   const GAME_ORIGIN = 'https://www.bilibilitoy.com';
   const HEARTBEAT_MS = 500;
 
@@ -73,8 +73,7 @@
       fallTicks2: Number(setting(module, 'Fall Ticks 2', 5)),
       fallSpeed2: Number(setting(module, 'Fall Speed 2', 1)),
       jumpType: jumpSetting?.vals?.[jumpSetting.v] || 'Vanilla',
-      jumpHeight: Number(setting(module, 'Jump Height', 0.42)),
-      onlyForward: Boolean(setting(module, 'Only Forward', 1))
+      jumpHeight: Number(setting(module, 'Jump Height', 0.42))
     }, GAME_ORIGIN);
     lastSentAt = now;
   }
@@ -82,13 +81,12 @@
   register({
     game: 'potatoepic',
     name: 'Speed',
-    desc: 'Lets you move faster.',
+    desc: 'Increases your movement speed',
     cat: 'Movement',
     nm: { l: 'speed', ls: 'speed', n: 'Speed', ns: 'Speed' },
     disp: 'Mode',
     settings: [
       { t: 'e', n: 'Mode', d: 'The mode of speed', v: 0, vals: ['Friction', 'Legit'] },
-      { t: 'b', n: 'Only Forward', d: 'Only apply Speed while W (forward) is held (W+A / W+D included).', v: 1 },
       { t: 'b', n: 'Damage Boost', d: 'Whether or not to boost speed when taking damage.', v: 0 },
       { t: 'n', n: 'Damage Boost Speed', d: 'The speed to boost when taking damage.', v: 3, min: 1, max: 10, step: 0.01 },
       { t: 'n', n: 'Damage Boost Slowdown', d: 'The friction to apply when taking damage.', v: 0.15, min: 0, max: 1, step: 0.01 },
@@ -119,21 +117,23 @@
 
   setInterval(syncConfig, 250);
 
-  document.addEventListener('solstice:module-toggle', (event) => {
+  const onModToggle = (event) => {
     if (event.detail?.name !== 'Speed') {
       return;
     }
 
     lastSentAt = 0;
     syncConfig();
-  });
+  };
+  document.addEventListener('rise:module-toggle', onModToggle);
+  document.addEventListener('solstice:module-toggle', onModToggle);
 
 
   function bootGame() {
     let attempts = 0;
 
     function start() {
-      const bridge = window.SolsticeGame;
+      const bridge = window.RiseGame;
 
       if (!bridge) {
         if (attempts++ < 100) {
@@ -172,8 +172,7 @@
       fallTicks2: 5,
       fallSpeed2: 1,
       jumpType: 'Vanilla',
-      jumpHeight: 0.42,
-      onlyForward: true
+      jumpHeight: 0.42
     };
     let airFactor = 1;
     let airTicks = 0;
@@ -262,11 +261,11 @@
     function installTravelHook(game) {
       const player = game?.player;
 
-      if (!player || typeof player.travel !== 'function' || player.__solsticeSpeedTravelHooked) {
+      if (!player || typeof player.travel !== 'function' || player.__riseSpeedTravelHooked) {
         return;
       }
 
-      player.__solsticeSpeedTravelHooked = true;
+      player.__riseSpeedTravelHooked = true;
 
       const originalTravel = player.travel;
       const wrappedTravel = function speedTravel(fwd, strafe, speed, jump) {
@@ -275,9 +274,6 @@
         }
 
         const move = movement(game, { fwd, strafe, jump });
-        if (config.onlyForward && move.fwd <= 0) {
-          return originalTravel.apply(this, arguments);
-        }
         const moving = move.fwd !== 0 || move.strafe !== 0;
 
         if (!config.strafeOnly) {
@@ -323,7 +319,7 @@
         return result;
       };
 
-      Object.defineProperty(wrappedTravel, '__solsticeSpeedTravel', { value: true });
+      Object.defineProperty(wrappedTravel, '__riseSpeedTravel', { value: true });
       player.travel = wrappedTravel;
     }
 
@@ -354,8 +350,7 @@
         fallTicks2: Math.max(0, Math.min(20, Number(data.fallTicks2) || 0)),
         fallSpeed2: Math.max(0, Math.min(10, Number(data.fallSpeed2) || 0)),
         jumpType: ['None', 'Velocity'].includes(data.jumpType) ? data.jumpType : 'Vanilla',
-        jumpHeight: Math.max(0, Math.min(1, Number(data.jumpHeight) || 0)),
-        onlyForward: data.onlyForward !== false
+        jumpHeight: Math.max(0, Math.min(1, Number(data.jumpHeight) || 0))
       };
       airFactor = 1;
       airTicks = 0;

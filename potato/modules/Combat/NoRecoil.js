@@ -2,14 +2,26 @@
 (() => {
   'use strict';
 
-  if (location.hostname === 'www.bilibilitoy.com' && (location.pathname.startsWith('/toy/golden-hour/') || location.pathname.startsWith('/toy/potatoepic/'))) {
+  function writeAngles(player, yaw, pitch) {
+    const writer = window.__riseWriteAngles;
+
+    if (typeof writer === 'function') {
+      writer(player, yaw, pitch);
+      return;
+    }
+
+    player.yaw = yaw;
+    player.pitch = pitch;
+  }
+
+  if (location.hostname === 'www.bilibilitoy.com' && location.pathname.startsWith('/toy/potatoepic/')) {
     bootGame();
     return;
   }
 
-  const CHANNEL = 'solstice-combat';
+  const CHANNEL = 'rise-combat';
   const GAME_ORIGIN = 'https://www.bilibilitoy.com';
-  const gamePrefix = () => (document.documentElement?.getAttribute('data-solstice-game') === 'potatoepic' || location.pathname.includes('/potatoepic/')) ? '/toy/potatoepic/' : '/toy/golden-hour/';
+  const gamePrefix = () => '/toy/potatoepic/';
   const HEARTBEAT_MS = 500;
 
   let lastSentKey = '';
@@ -71,7 +83,7 @@
     let attempts = 0;
 
     function start() {
-      const bridge = window.SolsticeGame;
+      const bridge = window.RiseGame;
 
       if (!bridge) {
         if (attempts++ < 100) {
@@ -95,7 +107,7 @@
 
     bridge.setRecoilSuppressed('norecoil', false);
 
-    bridge.onConfig('solstice-combat', (data) => {
+    bridge.onConfig('rise-combat', (data) => {
       if (data.type !== 'config' || data.module !== 'norecoil') {
         return;
       }
@@ -133,7 +145,7 @@
 
       const recoil = debug.arsenal?.recoil;
 
-      if (recoil && typeof recoil.step === 'function' && !recoil.step.__solsticeNoRecoilWrapped) {
+      if (recoil && typeof recoil.step === 'function' && !recoil.step.__riseNoRecoilWrapped) {
         const originalStep = recoil.step;
         const wrappedStep = function wrappedNoRecoilStep(dt, player) {
           if (!bridge.isRecoilSuppressed()) {
@@ -144,8 +156,7 @@
           const yaw = player.yaw;
           const result = originalStep.call(this, dt, player);
 
-          player.pitch = pitch;
-          player.yaw = yaw;
+          writeAngles(player, yaw, pitch);
           this.rp = 0;
           this.rvp = 0;
           this.ry = 0;
@@ -174,13 +185,13 @@
           return result;
         };
 
-        Object.defineProperty(wrappedStep, '__solsticeNoRecoilWrapped', { value: true });
+        Object.defineProperty(wrappedStep, '__riseNoRecoilWrapped', { value: true });
         recoil.step = wrappedStep;
       }
 
       const viewmodel = debug.ctx?.vm || debug.vm;
 
-      if (viewmodel && typeof viewmodel.kick === 'function' && !viewmodel.kick.__solsticeNoRecoilWrapped) {
+      if (viewmodel && typeof viewmodel.kick === 'function' && !viewmodel.kick.__riseNoRecoilWrapped) {
         const originalKick = viewmodel.kick;
         const wrappedKick = function wrappedNoRecoilKick(...args) {
           if (bridge.isRecoilSuppressed()) {
@@ -190,7 +201,7 @@
           return originalKick.apply(this, args);
         };
 
-        Object.defineProperty(wrappedKick, '__solsticeNoRecoilWrapped', { value: true });
+        Object.defineProperty(wrappedKick, '__riseNoRecoilWrapped', { value: true });
         viewmodel.kick = wrappedKick;
       }
     }
@@ -231,22 +242,10 @@
       return false;
     }
 
-    const wrappedObjects = new WeakMap();
-
     function wrapMethod(object, name, marker, replacement) {
       if (!object || typeof object[name] !== 'function' || object[name][marker]) {
         return;
       }
-
-      let seen = wrappedObjects.get(object);
-      if (seen && seen.has(name)) {
-        return;
-      }
-      if (!seen) {
-        seen = new Set();
-        wrappedObjects.set(object, seen);
-      }
-      seen.add(name);
 
       const original = object[name];
       const wrapped = function wrappedPotatoNoRecoil(...args) {
@@ -274,8 +273,8 @@
         const renderer = game.renderer;
 
         if (renderer) {
-          wrapMethod(renderer, 'setCamera', '__solsticeNoRecoilCamera', (original, context, args) => {
-            if (window.SolsticeAuraSilent) {
+          wrapMethod(renderer, 'setCamera', '__riseNoRecoilCamera', (original, context, args) => {
+            if (window.RiseAuraSilent) {
               return original.apply(context, args);
             }
 
@@ -286,8 +285,8 @@
         }
 
         if (typeof game.render === 'function') {
-          wrapMethod(game, 'render', '__solsticeNoRecoilRender', (original, context, args) => {
-            if (window.SolsticeAuraSilent) {
+          wrapMethod(game, 'render', '__riseNoRecoilRender', (original, context, args) => {
+            if (window.RiseAuraSilent) {
               return original.apply(context, args);
             }
 
@@ -297,8 +296,7 @@
             const result = original.apply(context, args);
 
             if (player) {
-              player.yaw = yaw;
-              player.pitch = pitch;
+              writeAngles(player, yaw, pitch);
             }
 
             return result;
@@ -309,16 +307,16 @@
       for (const xz of [window.XZ, window.XZGUNS]) {
         if (!xz || typeof xz !== 'object') continue;
 
-        wrapMethod(xz, 'kick', '__solsticeNoRecoilPotato', (original, context, args) => undefined);
-        wrapMethod(xz, 'shake', '__solsticeNoRecoilPotato', (original, context, args) => undefined);
-        wrapMethod(xz, 'recoilOf', '__solsticeNoRecoilPotato', (original, context, args) => 0);
-        wrapMethod(xz, 'spreadNow', '__solsticeNoRecoilPotato', (original, context, args) => 0);
-        wrapMethod(xz, 'shakeNow', '__solsticeNoRecoilPotato', (original, context, args) => null);
+        wrapMethod(xz, 'kick', '__riseNoRecoilPotato', (original, context, args) => undefined);
+        wrapMethod(xz, 'shake', '__riseNoRecoilPotato', (original, context, args) => undefined);
+        wrapMethod(xz, 'recoilOf', '__riseNoRecoilPotato', (original, context, args) => 0);
+        wrapMethod(xz, 'spreadNow', '__riseNoRecoilPotato', (original, context, args) => 0);
+        wrapMethod(xz, 'shakeNow', '__riseNoRecoilPotato', (original, context, args) => null);
       }
     }
 
     function frame() {
-      if (game?.player && enabled && !window.SolsticeAuraSilent) {
+      if (game?.player && enabled && !window.RiseAuraSilent) {
         aimYaw = game.player.yaw;
         aimPitch = game.player.pitch;
       }
@@ -326,7 +324,7 @@
       requestAnimationFrame(frame);
     }
 
-    bridge.onConfig('solstice-combat', (data) => {
+    bridge.onConfig('rise-combat', (data) => {
       if (data.type !== 'config' || data.module !== 'norecoil') {
         return;
       }
